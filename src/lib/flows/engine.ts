@@ -1159,6 +1159,11 @@ export async function dispatchInboundToFlows(
           .from("flow_runs")
           .update({ vars: runVars, conversation_id: input.conversationId })
           .eq("id", activeRun.id);
+        // O run pode ter nascido sem conversa (o template sai antes de existir
+        // uma). O avanço abaixo lê `activeRun.conversation_id` em memória —
+        // sem isto, o send_message vai pra Meta mas o insert em `messages`
+        // falha (NOT NULL) e o run morre em send_text_failed.
+        activeRun.conversation_id = input.conversationId;
         await logEvent(db, activeRun.id, "started", activeRun.current_node_key, {
           reason: "deal_stage_first_reply",
           meta_message_id: input.message.meta_message_id,
