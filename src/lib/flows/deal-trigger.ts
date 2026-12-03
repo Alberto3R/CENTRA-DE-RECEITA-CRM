@@ -264,6 +264,10 @@ async function fireForEvent(
 
   // A mensagem já saiu: agora ela precisa aparecer na conversa do CRM, senão
   // quem responde chega sem contexto pro time. Erro aqui não muda o outcome.
+  // A conversa vai também pro run: sem ela, o 1º send_message do flow sai
+  // pra Meta mas não grava em `messages` (conversation_id NOT NULL) e o run
+  // termina em send_text_failed.
+  let conversationId: string | null = null;
   try {
     const reg = await registrarTemplateNaConversa(db, {
       accountId: flow.account_id,
@@ -274,7 +278,8 @@ async function fireForEvent(
       params,
       waMessageId,
     });
-    if (!reg.ok) console.error("[deal-trigger] template enviado mas não gravado na conversa:", reg.motivo);
+    if (reg.ok) conversationId = reg.conversationId;
+    else console.error("[deal-trigger] template enviado mas não gravado na conversa:", reg.motivo);
   } catch (e) {
     console.error("[deal-trigger] template enviado mas não gravado na conversa:", e);
   }
@@ -286,7 +291,7 @@ async function fireForEvent(
       account_id: flow.account_id,
       user_id: flow.user_id,
       contact_id: contactId,
-      conversation_id: null,
+      conversation_id: conversationId,
       status: "active",
       current_node_key: flow.entry_node_id,
       vars: { __pending_first_advance: true, __deal_id: ev.deal_id },
