@@ -18,6 +18,7 @@ import type { Deal, PipelineStage } from "@/types";
 import { DealCard } from "./deal-card";
 import { Button } from "@/components/ui/button";
 import { Plus } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useAuth } from "@/hooks/use-auth";
 import { formatCurrency } from "@/lib/currency";
 
@@ -28,6 +29,18 @@ interface PipelineBoardProps {
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
   onOpenConversation?: (deal: Deal) => void;
+  /**
+   * Modo seleção (ações em massa). Ligado, o card não arrasta nem abre:
+   * o clique marca/desmarca, e o cabeçalho da coluna marca a coluna toda.
+   */
+  selecao?: SelecaoBoard;
+}
+
+export interface SelecaoBoard {
+  ids: Set<string>;
+  onToggle: (dealId: string) => void;
+  /** Marca (true) ou desmarca (false) estes negócios de uma vez. */
+  onToggleMany: (dealIds: string[], marcar: boolean) => void;
 }
 
 export function PipelineBoard({
@@ -37,6 +50,7 @@ export function PipelineBoard({
   onAddDeal,
   onEditDeal,
   onOpenConversation,
+  selecao,
 }: PipelineBoardProps) {
   const { defaultCurrency } = useAuth();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
@@ -121,6 +135,7 @@ export function PipelineBoard({
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
               onOpenConversation={onOpenConversation}
+              selecao={selecao}
             />
           );
         })}
@@ -196,6 +211,7 @@ function StageColumn({
   onAddDeal,
   onEditDeal,
   onOpenConversation,
+  selecao,
 }: {
   stage: PipelineStage;
   deals: Deal[];
@@ -204,8 +220,11 @@ function StageColumn({
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
   onOpenConversation?: (deal: Deal) => void;
+  selecao?: SelecaoBoard;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  const marcados = selecao ? deals.filter((d) => selecao.ids.has(d.id)).length : 0;
+  const colunaToda = deals.length > 0 && marcados === deals.length;
 
   return (
     // On mobile each column is `w-[85vw]` (with a reasonable min/max)
@@ -221,9 +240,25 @@ function StageColumn({
         style={{ backgroundColor: stage.color }}
       />
       <div className="flex items-center justify-between pt-3">
-        <h3 className="truncate text-sm font-semibold text-foreground">
-          {stage.name}
-        </h3>
+        <div className="flex min-w-0 items-center gap-2">
+          {selecao && (
+            <Checkbox
+              checked={colunaToda}
+              indeterminate={marcados > 0 && !colunaToda}
+              disabled={deals.length === 0}
+              onCheckedChange={() =>
+                selecao.onToggleMany(
+                  deals.map((d) => d.id),
+                  !colunaToda,
+                )
+              }
+              aria-label={`Selecionar todos de ${stage.name}`}
+            />
+          )}
+          <h3 className="truncate text-sm font-semibold text-foreground">
+            {stage.name}
+          </h3>
+        </div>
         <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
           {deals.length}
         </span>
@@ -245,15 +280,25 @@ function StageColumn({
             Solte um negócio aqui
           </div>
         ) : (
-          deals.map((deal) => (
-            <DraggableDealCard
-              key={deal.id}
-              deal={deal}
-              stage={stage}
-              onEdit={onEditDeal}
-              onOpenConversation={onOpenConversation}
-            />
-          ))
+          deals.map((deal) =>
+            selecao ? (
+              <SelectableDealCard
+                key={deal.id}
+                deal={deal}
+                stage={stage}
+                marcado={selecao.ids.has(deal.id)}
+                onToggle={selecao.onToggle}
+              />
+            ) : (
+              <DraggableDealCard
+                key={deal.id}
+                deal={deal}
+                stage={stage}
+                onEdit={onEditDeal}
+                onOpenConversation={onOpenConversation}
+              />
+            ),
+          )
         )}
       </div>
 
@@ -298,6 +343,31 @@ function DraggableDealCard({
         onEdit={onEdit}
         onOpenConversation={onOpenConversation}
       />
+    </div>
+  );
+}
+
+function SelectableDealCard({
+  deal,
+  stage,
+  marcado,
+  onToggle,
+}: {
+  deal: Deal;
+  stage: PipelineStage;
+  marcado: boolean;
+  onToggle: (dealId: string) => void;
+}) {
+  return (
+    <div
+      className={`relative rounded-xl transition-shadow ${
+        marcado ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : ""
+      }`}
+    >
+      <div className="pointer-events-none absolute right-2 bottom-2 z-10">
+        <Checkbox checked={marcado} tabIndex={-1} aria-hidden />
+      </div>
+      <DealCard deal={deal} stage={stage} onEdit={() => onToggle(deal.id)} />
     </div>
   );
 }
