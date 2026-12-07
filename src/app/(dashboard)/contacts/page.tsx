@@ -49,11 +49,13 @@ import {
   Filter,
   X,
   GitBranch,
+  Tag as TagIcon,
 } from 'lucide-react';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
 import { BulkCreateDealsModal } from '@/components/contacts/bulk-create-deals-modal';
+import { BulkTagDialog } from '@/components/bulk/bulk-tag-dialog';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -99,6 +101,7 @@ export default function ContactsPage() {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [bulkDealsOpen, setBulkDealsOpen] = useState(false);
+  const [bulkTagOpen, setBulkTagOpen] = useState(false);
   const [selectingAll, setSelectingAll] = useState(false);
 
   // All tags for display
@@ -590,6 +593,17 @@ export default function ContactsPage() {
               variant="outline"
               size="sm"
               canAct={canEdit}
+              gateReason="tag contacts"
+              onClick={() => setBulkTagOpen(true)}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              <TagIcon className="size-4" />
+              Tag
+            </GatedButton>
+            <GatedButton
+              variant="outline"
+              size="sm"
+              canAct={canEdit}
               gateReason="create deals"
               onClick={() => setBulkDealsOpen(true)}
               className="border-border text-muted-foreground hover:bg-muted"
@@ -845,6 +859,18 @@ export default function ContactsPage() {
         onOpenChange={setBulkDealsOpen}
         contactIds={[...selected]}
         onCreated={() => setSelected(new Set())}
+      />
+
+      {/* Adicionar/remover tag dos contatos selecionados */}
+      <BulkTagDialog
+        open={bulkTagOpen}
+        onOpenChange={setBulkTagOpen}
+        contactIds={[...selected]}
+        onDone={() => {
+          setSelected(new Set());
+          fetchTags();
+          fetchContacts();
+        }}
       />
 
       {/* Custom Fields Manager (admin+) */}

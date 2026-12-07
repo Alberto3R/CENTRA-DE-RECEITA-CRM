@@ -3,7 +3,10 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import type { Pipeline, PipelineStage, Deal } from "@/types";
-import { PipelineBoard } from "@/components/pipelines/pipeline-board";
+import { PipelineBoard, type SelecaoBoard } from "@/components/pipelines/pipeline-board";
+import { BulkMoveDialog } from "@/components/bulk/bulk-move-dialog";
+import { BulkTagDialog } from "@/components/bulk/bulk-tag-dialog";
+import { Button } from "@/components/ui/button";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
 import { PipelineAnalytics } from "@/components/pipelines/pipeline-analytics";
@@ -22,7 +25,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { GitBranch, Plus, ChevronDown, Settings, Search } from "lucide-react";
+import {
+  GitBranch,
+  Plus,
+  ChevronDown,
+  Settings,
+  Search,
+  ListChecks,
+  ArrowRightLeft,
+  Tag as TagIcon,
+  X,
+} from "lucide-react";
 import {
   DateRangePicker,
   dentroDoIntervalo,
@@ -102,6 +115,12 @@ export default function PipelinesPage() {
   const [dealFormOpen, setDealFormOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [defaultStageId, setDefaultStageId] = useState<string>("");
+
+  // Ações em massa: modo seleção no board + os dois diálogos.
+  const [selecaoAtiva, setSelecaoAtiva] = useState(false);
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [moverOpen, setMoverOpen] = useState(false);
+  const [tagOpen, setTagOpen] = useState(false);
 
   // Conversa aberta no painel lateral (id do negócio).
   const [conversaDealId, setConversaDealId] = useState<string | null>(null);
@@ -327,6 +346,40 @@ export default function PipelinesPage() {
         return filteredDeals;
     }
   }, [filteredDeals, statusFilter]);
+
+  // Só conta o que está na tela: um filtro novo (ou outro funil) esconde
+  // cards, e a ação em massa não pode pegar card que a pessoa não está vendo.
+  const selecionadosVisiveis = useMemo(
+    () => boardDeals.filter((d) => selecionados.has(d.id)),
+    [boardDeals, selecionados],
+  );
+
+  const selecao: SelecaoBoard | undefined = selecaoAtiva
+    ? {
+        ids: selecionados,
+        onToggle: (id) =>
+          setSelecionados((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          }),
+        onToggleMany: (ids, marcar) =>
+          setSelecionados((prev) => {
+            const next = new Set(prev);
+            for (const id of ids) {
+              if (marcar) next.add(id);
+              else next.delete(id);
+            }
+            return next;
+          }),
+      }
+    : undefined;
+
+  function sairDaSelecao() {
+    setSelecaoAtiva(false);
+    setSelecionados(new Set());
+  }
 
   const filtroAtivo =
     dateFilter !== "all" ||
@@ -602,6 +655,21 @@ export default function PipelinesPage() {
           <span className="ml-auto font-mono text-xs text-muted-foreground">
             {boardDeals.length} de {deals.length} negócios
           </span>
+          <GatedButton
+            variant={selecaoAtiva ? "default" : "outline"}
+            size="sm"
+            canAct={canCreateDeals}
+            gateReason="move deals"
+            onClick={() => (selecaoAtiva ? sairDaSelecao() : setSelecaoAtiva(true))}
+            className={
+              selecaoAtiva
+                ? "bg-primary text-primary-foreground hover:bg-primary/90"
+                : "border-border bg-card text-foreground hover:bg-muted"
+            }
+          >
+            <ListChecks className="mr-1 h-4 w-4" />
+            {selecaoAtiva ? "Sair da seleção" : "Selecionar"}
+          </GatedButton>
         </div>
       ) : null}
 
@@ -638,9 +706,80 @@ export default function PipelinesPage() {
             onAddDeal={handleAddDeal}
             onEditDeal={handleEditDeal}
             onOpenConversation={handleOpenConversation}
+            selecao={selecao}
           />
         </>
       )}
+
+      {/* Barra de ações em massa */}
+      {selecaoAtiva && (
+        <div className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-4 py-2.5 shadow-lg">
+          <span className="text-sm text-foreground">
+            <span className="font-semibold">{selecionadosVisiveis.length}</span>{" "}
+            {selecionadosVisiveis.length === 1 ? "negócio selecionado" : "negócios selecionados"}
+          </span>
+          {selecionadosVisiveis.length === 0 ? (
+            <span className="text-xs text-muted-foreground">
+              Clique nos cards ou marque a coluna inteira no cabeçalho
+            </span>
+          ) : (
+            <>
+              <Button size="sm" onClick={() => setMoverOpen(true)}>
+                <ArrowRightLeft className="mr-1 h-4 w-4" />
+                Mover para etapa
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setTagOpen(true)}
+                className="border-border"
+              >
+                <TagIcon className="mr-1 h-4 w-4" />
+                Tag nos contatos
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelecionados(new Set())}
+                className="text-muted-foreground"
+              >
+                Limpar
+              </Button>
+            </>
+          )}
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            onClick={sairDaSelecao}
+            aria-label="Sair da seleção"
+            className="text-muted-foreground"
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+
+      <BulkMoveDialog
+        open={moverOpen}
+        onOpenChange={setMoverOpen}
+        deals={selecionadosVisiveis}
+        stages={stages}
+        pipelineName={selectedPipeline?.name ?? ""}
+        onDone={() => {
+          setSelecionados(new Set());
+          refreshDeals();
+        }}
+      />
+
+      <BulkTagDialog
+        open={tagOpen}
+        onOpenChange={setTagOpen}
+        contactIds={selecionadosVisiveis.map((d) => d.contact_id)}
+        onDone={() => {
+          setSelecionados(new Set());
+          refreshDeals();
+        }}
+      />
 
       {importarToken && (
         <ImportarFunilDialog
