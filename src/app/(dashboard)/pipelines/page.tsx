@@ -154,14 +154,31 @@ export default function PipelinesPage() {
 
   const loadDeals = useCallback(
     async (pipelineId: string) => {
-      const { data } = await supabase
-        .from("deals")
-        .select(
-          "*, contact:contacts(*, contact_tags(tag:tags(id, name, color)), conversations(id, last_message_at)), assignee:profiles!deals_assigned_to_fkey(*)",
-        )
-        .eq("pipeline_id", pipelineId)
-        .order("created_at", { ascending: false });
-      return (data ?? []) as Deal[];
+      // O Supabase devolve no máximo 1.000 linhas por consulta. Funil maior
+      // que isso (lançamento com base importada) perdia os cards mais
+      // antigos em silêncio — e a seleção da coluna inteira ficava curta.
+      // Busca em páginas até acabar.
+      const PAGINA = 1000;
+      const todos: Deal[] = [];
+      for (let de = 0; ; de += PAGINA) {
+        const { data, error } = await supabase
+          .from("deals")
+          .select(
+            "*, contact:contacts(*, contact_tags(tag:tags(id, name, color)), conversations(id, last_message_at)), assignee:profiles!deals_assigned_to_fkey(*)",
+          )
+          .eq("pipeline_id", pipelineId)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: true })
+          .range(de, de + PAGINA - 1);
+        if (error) {
+          console.error("Failed to load deals:", error.message);
+          break;
+        }
+        const pagina = (data ?? []) as Deal[];
+        todos.push(...pagina);
+        if (pagina.length < PAGINA) break;
+      }
+      return todos;
     },
     [supabase],
   );
