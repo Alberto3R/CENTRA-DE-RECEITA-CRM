@@ -255,7 +255,7 @@ export function ContactSidebar({ contact, inSheet = false }: ContactSidebarProps
 
   return (
     <div className={shellClass}>
-      <ScrollArea className="flex-1">
+      <ScrollArea className="min-h-0 flex-1">
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">
