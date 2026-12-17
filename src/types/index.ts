@@ -179,6 +179,12 @@ export interface Conversation {
    * no envio por `resolveChannelConfig`.
    */
   channel_id?: string | null;
+  /**
+   * Hora da última mensagem do cliente (migration 127, mantida por gatilho
+   * em messages). A janela de 24h da Meta está aberta enquanto
+   * agora − isto < 24h. Ver `src/lib/whatsapp/session-window.ts`.
+   */
+  last_customer_message_at?: string | null;
   created_at: string;
   updated_at: string;
   contact?: Contact;

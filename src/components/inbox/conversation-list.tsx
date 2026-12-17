@@ -4,7 +4,12 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus } from "@/types";
-import { Search, ChevronDown, Plus, Phone } from "lucide-react";
+import { Search, ChevronDown, Plus, Phone, Clock } from "lucide-react";
+import {
+  isSessionWindowOpen,
+  sessionWindowMsLeft,
+  formatSessionWindowLeft,
+} from "@/lib/whatsapp/session-window";
 import {
   InstagramGlyph,
   isInstagramContact,
@@ -57,11 +62,12 @@ const STATUS_LABELS: Record<ConversationStatus, string> = {
   closed: "Fechada",
 };
 
-type InboxFilter = ConversationStatus | "all" | "unread";
+type InboxFilter = ConversationStatus | "all" | "unread" | "window";
 
 const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = [
   { label: "Todas", value: "all" },
   { label: "Não lidas", value: "unread" },
+  { label: "Janela 24h aberta", value: "window" },
   { label: "Abertas", value: "open" },
   { label: "Pendentes", value: "pending" },
   { label: "Fechadas", value: "closed" },
@@ -73,6 +79,8 @@ interface WhatsappChannelOption {
   label: string | null;
   display_phone_number: string | null;
   is_primary: boolean;
+  /** "qr" = WhatsApp Business por QR (Z-API): sem janela de 24h da Meta. */
+  connection_mode?: string | null;
 }
 
 const ALL_CHANNELS = "all";
@@ -91,6 +99,13 @@ export function ConversationList({
 }: ConversationListProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
+  // Relógio da janela de 24h: a lista não recebe evento quando uma janela
+  // fecha sozinha, então o filtro e os selos se recalculam a cada minuto.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
   const [loading, setLoading] = useState(true);
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [channels, setChannels] = useState<WhatsappChannelOption[]>([]);
@@ -119,7 +134,7 @@ export function ConversationList({
 
       const { data } = await supabase
         .from("whatsapp_config")
-        .select("id, label, display_phone_number, is_primary")
+        .select("id, label, display_phone_number, is_primary, connection_mode")
         .eq("account_id", accountId)
         .eq("channel_type", "whatsapp")
         .order("is_primary", { ascending: false })
@@ -186,11 +201,30 @@ export function ConversationList({
     // up on any events sent while the WS was disconnected or throttled.
   }, [resyncToken]);
 
+  // Conversa em canal QR (WhatsApp Business por QR code) não tem a janela
+  // de 24h da Meta: fica fora do filtro e sem o selo de horas.
+  const isQrConversation = useMemo(() => {
+    const primaryId = channels.find((ch) => ch.is_primary)?.id ?? null;
+    const qrIds = new Set(
+      channels.filter((ch) => ch.connection_mode === "qr").map((ch) => ch.id)
+    );
+    return (c: Conversation) => {
+      const id = c.channel_id ?? primaryId;
+      return id !== null && qrIds.has(id);
+    };
+  }, [channels]);
+
   const filtered = useMemo(() => {
     let result = conversations;
 
     if (filter === "unread") {
       result = result.filter((c) => c.unread_count > 0);
+    } else if (filter === "window") {
+      result = result.filter(
+        (c) =>
+          !isQrConversation(c) &&
+          isSessionWindowOpen(c.last_customer_message_at, now)
+      );
     } else if (filter !== "all") {
       result = result.filter((c) => c.status === filter);
     }
@@ -214,7 +248,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, channelFilter, channels, search]);
+  }, [conversations, filter, channelFilter, channels, search, now, isQrConversation]);
 
   const handleSearchChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -391,6 +425,8 @@ export function ConversationList({
                 conversation={conv}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
+                now={now}
+                hasSessionWindow={!isQrConversation(conv)}
               />
             ))}
           </div>
@@ -412,12 +448,17 @@ interface ConversationItemProps {
   conversation: Conversation;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
+  now: number;
+  /** false em canal QR, onde a janela de 24h da Meta não existe. */
+  hasSessionWindow: boolean;
 }
 
 function ConversationItem({
   conversation,
   isActive,
   onSelect,
+  now,
+  hasSessionWindow,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contactDisplayName(contact);
@@ -427,6 +468,10 @@ function ConversationItem({
   const handleClick = useCallback(() => {
     onSelect(conversation);
   }, [onSelect, conversation]);
+
+  const windowLeft = hasSessionWindow
+    ? sessionWindowMsLeft(conversation.last_customer_message_at, now)
+    : 0;
 
   const timeAgo = conversation.last_message_at
     ? formatDistanceToNow(new Date(conversation.last_message_at), {
@@ -478,6 +523,15 @@ function ConversationItem({
             {conversation.last_message_text || "Nenhuma mensagem ainda"}
           </p>
           <div className="flex shrink-0 items-center gap-1.5">
+            {windowLeft > 0 && (
+              <span
+                className="flex items-center gap-0.5 text-[10px] font-medium text-primary"
+                title={`Janela de 24h aberta: faltam ${formatSessionWindowLeft(windowLeft)}`}
+              >
+                <Clock className="h-3 w-3" />
+                {formatSessionWindowLeft(windowLeft)}
+              </span>
+            )}
             {conversation.unread_count > 0 && (
               <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
                 {conversation.unread_count}
