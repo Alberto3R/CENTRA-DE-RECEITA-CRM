@@ -77,6 +77,29 @@ const OPERATOR_OPTIONS: { value: CustomFieldOperator; label: string }[] = [
   { value: 'contains', label: 'contém' },
 ];
 
+
+// O Supabase devolve no máximo 1.000 linhas por consulta, sem avisar.
+// A estimativa do público lia uma página só e mostrava menos gente do que
+// o disparo realmente cria (ex.: 970 na tela, 2.185 no disparo).
+const PAGE_SIZE = 1000;
+
+async function fetchAllContactIds(
+  page: (
+    from: number,
+    to: number,
+  ) => PromiseLike<{ data: { contact_id: string }[] | null; error: unknown }>,
+): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const { data, error } = await page(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    const rows = data ?? [];
+    for (const r of rows) ids.add(r.contact_id);
+    if (rows.length < PAGE_SIZE) break;
+  }
+  return ids;
+}
+
 export function Step2SelectAudience({
   audience,
   onUpdate,
@@ -140,26 +163,31 @@ export function Step2SelectAudience({
         audience.tagIds &&
         audience.tagIds.length > 0
       ) {
-        const { data } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .in('tag_id', audience.tagIds);
-        baseIds = new Set((data ?? []).map((r) => r.contact_id));
+        const tagIds = audience.tagIds;
+        baseIds = await fetchAllContactIds((from, to) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id')
+            .in('tag_id', tagIds)
+            .order('contact_id')
+            .range(from, to),
+        );
       } else if (
         audience.type === 'custom_field' &&
         audience.customField?.fieldId &&
         audience.customField.value
       ) {
         const { fieldId, operator, value } = audience.customField;
-        let q = supabase
-          .from('contact_custom_values')
-          .select('contact_id')
-          .eq('custom_field_id', fieldId);
-        if (operator === 'is') q = q.eq('value', value);
-        else if (operator === 'is_not') q = q.neq('value', value);
-        else q = q.ilike('value', `%${value}%`);
-        const { data } = await q;
-        baseIds = new Set((data ?? []).map((r) => r.contact_id));
+        baseIds = await fetchAllContactIds((from, to) => {
+          let q = supabase
+            .from('contact_custom_values')
+            .select('contact_id')
+            .eq('custom_field_id', fieldId);
+          if (operator === 'is') q = q.eq('value', value);
+          else if (operator === 'is_not') q = q.neq('value', value);
+          else q = q.ilike('value', `%${value}%`);
+          return q.order('contact_id').range(from, to);
+        });
       } else if (
         audience.type === 'csv' &&
         audience.csvContacts &&
@@ -176,11 +204,15 @@ export function Step2SelectAudience({
       // Apply exclude tags
       let excludeSet: Set<string> | null = null;
       if (audience.excludeTagIds && audience.excludeTagIds.length > 0) {
-        const { data: excludeRows } = await supabase
-          .from('contact_tags')
-          .select('contact_id')
-          .in('tag_id', audience.excludeTagIds);
-        excludeSet = new Set((excludeRows ?? []).map((r) => r.contact_id));
+        const excludeTagIds = audience.excludeTagIds;
+        excludeSet = await fetchAllContactIds((from, to) =>
+          supabase
+            .from('contact_tags')
+            .select('contact_id')
+            .in('tag_id', excludeTagIds)
+            .order('contact_id')
+            .range(from, to),
+        );
       }
 
       if (baseIds) {
